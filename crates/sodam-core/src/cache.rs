@@ -860,27 +860,20 @@ pub struct ClearReport {
     pub incomplete: bool,
 }
 
-/// 清空缓存根底下的一个**直接**子目录（公开入口）。
+/// 清空缓存根下的一个直接子目录（公开入口，给 [`crate::audio::clear_cache`] 用）。
 ///
-/// 只认一格：目标必须是「缓存根 + 一个普通目录名」，也就是
-/// [`crate::audio::cache_dir`] / [`crate::audio::cover_cache_dir`] 这种拼法。
-/// 判定按路径组件走（见 `is_one_level_below`），`..`、`.`、再往下一层都不算。
+/// 两道关（#358）：目标必须是「缓存根 + 一个普通目录名」（按组件判，`..`、`.`、
+/// 再往下一层都不算），而且它本身得是个真目录——`<缓存根>/audio` 若是指向别处的
+/// 符号链接，跟进去的递归删除就成了删别人的树。
 ///
-/// 为什么要这道关（安全审计 #358）：清空是递归删除，而这个入口是 `pub` 的，谁都能传
-/// 一个路径进来。加闸之后能删的只剩缓存根**下一层**：目录名不限，但不能再往下钻到
-/// 别处，更不会整根铲。
+/// 挡不住的是缓存根自己配错：`SODAM_CACHE_DIR` 指到家目录时，清的仍是 `<家目录>/audio`。
+/// 根来自环境变量，这一层只能靠用户配得对。
 ///
-/// 边界要说清：
-/// - 这道闸挡的是「调用方传了别处的路径」，挡不住「缓存根本身就指错了」。
-///   `SODAM_CACHE_DIR` 指到家目录时，清的还是 `<家目录>/audio` 这一层，不会整根删；
-///   缓存根本身来自环境变量，这一层没法靠路径前缀自证。
-/// - 根下的贡献者图 `contributors.svg` 不走这道闸：那是个固定文件名，由
-///   [`crate::contributors::remove_contributors_svg`] 自己按缓存根拼，不由外部传路径。
-///
-/// 真正的递归删除在 `clear_in` 里，那个不对外：编译器挡住外部调用方随手传路径。
+/// 递归删除在私有的 `clear_in` 里；根下的 `contributors.svg` 走
+/// [`crate::contributors::remove_contributors_svg`]，不经这个入口。
 pub fn clear_subdir(dir: &Path) -> ClearReport {
     let root = root_dir();
-    if !is_one_level_below(&root, dir) {
+    if !is_one_level_below(&root, dir) || !is_real_dir(dir) {
         log_event(
             LogLevel::Warn,
             LogTopic::App,
@@ -890,6 +883,18 @@ pub fn clear_subdir(dir: &Path) -> ClearReport {
         return ClearReport::default();
     }
     clear_in(dir)
+}
+
+/// 目标是不是一个真目录（不跟随符号链接）。
+///
+/// 还不存在算「是」：首次启动、没下过歌的时候没有东西可删，交给 `clear_in` 走空目录，
+/// 不该为此记一条拒绝日志。读不出元数据、是符号链接、是普通文件，都算「不是」。
+fn is_real_dir(dir: &Path) -> bool {
+    match std::fs::symlink_metadata(dir) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+        Ok(meta) => meta.is_dir() && !meta.file_type().is_symlink(),
+        Err(_) => false,
+    }
 }
 
 /// `dir` 是不是正好 `root` 底下那一层普通目录。
@@ -2427,7 +2432,7 @@ mod tests {
         path
     }
 
-    /// 清空只认缓存根的直接子目录：别处的目录、缓存根本身都不许删（安全审计 #358）。
+    /// 清空只认缓存根的直接子目录：别处的目录、缓存根本身都不许删（#358）。
     #[test]
     fn clearing_cache_refuses_a_target_outside_the_cache_root() {
         let _lock = crate::env_test_lock();
@@ -2459,6 +2464,22 @@ mod tests {
         let sibling = file(outer.path(), "keep.m4a", 0);
         assert_eq!(clear_subdir(&root.join("..")).removed, 0);
         assert!(sibling.exists(), "缓存根的上一层不许被清掉");
+    }
+
+    /// 目标本身是符号链接时也不清：`read_dir` 会跟进去，删的是它指向的地方（#358）。
+    #[cfg(unix)]
+    #[test]
+    fn clearing_cache_refuses_a_symlinked_target() {
+        let _lock = crate::env_test_lock();
+        let root = tempfile::tempdir().unwrap();
+        let _guard = crate::EnvGuard::set(CACHE_DIR_ENV_KEY, root.path().as_os_str());
+
+        let outside = tempfile::tempdir().unwrap();
+        let keep = file(outside.path(), "keep.m4a", 0);
+        std::os::unix::fs::symlink(outside.path(), root.path().join("audio")).unwrap();
+
+        assert_eq!(clear_subdir(&root.path().join("audio")).removed, 0);
+        assert!(keep.exists(), "不许顺着符号链接删到别的树");
     }
 
     #[test]

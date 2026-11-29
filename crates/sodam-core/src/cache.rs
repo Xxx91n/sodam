@@ -878,38 +878,28 @@ pub fn clear_subdir(dir: &Path) -> ClearReport {
     if !is_one_level_below(&root, dir) {
         return refuse(dir, "cache_clear_refused_outside_root");
     }
-    match std::fs::symlink_metadata(dir) {
+    let meta = match std::fs::symlink_metadata(dir) {
         // 目录还不存在（首次启动、没下过歌）：没有东西可删，不算拒绝。
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => ClearReport::default(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return ClearReport::default(),
+        Ok(meta) => meta,
         // 读不出元数据：拒绝，但别记成「超出缓存根」——路径就在根下面，方向不一样。
-        Err(error) => {
-            log_event(
-                LogLevel::Warn,
-                LogTopic::App,
-                "cache_clear_metadata_failed",
-                &[
-                    ("target", dir.display().to_string().as_str()),
-                    ("error", error.to_string().as_str()),
-                ],
-            );
-            refused_report()
-        }
-        // 先解析到底：软链、Windows 的目录 junction 都会在这里露出来——落在缓存根
-        // 之外的，`read_dir` 跟过去删的就是别人的树。
-        Ok(_) if !resolves_inside(&root, dir) => refuse(dir, "cache_clear_refused_outside_root"),
-        // 解析之后确实在根里面，但不是目录（一个普通文件占着这个名字）。
-        Ok(meta) if !meta.is_dir() => refuse(dir, "cache_clear_refused_not_directory"),
-        Ok(_) => clear_in(dir),
+        Err(error) => return refuse_with_error(dir, "cache_clear_metadata_failed", &error),
+    };
+    // 解析到底再核前缀：软链、Windows 的目录 junction 都会在这里露出来——落在缓存根
+    // 之外的，`read_dir` 跟过去删的就是别人的树。
+    match std::fs::canonicalize(dir)
+        .and_then(|real| std::fs::canonicalize(&root).map(|root_real| real.starts_with(root_real)))
+    {
+        Ok(true) => {}
+        Ok(false) => return refuse(dir, "cache_clear_refused_outside_root"),
+        // 解析不出来（刚被删掉、权限不够）：不给它删的机会，也别报成「超出缓存根」。
+        Err(error) => return refuse_with_error(dir, "cache_clear_resolution_failed", &error),
     }
-}
-
-/// 目标解析到底（跟随符号链接与 junction）之后还在缓存根里面。
-fn resolves_inside(root: &Path, dir: &Path) -> bool {
-    match (std::fs::canonicalize(root), std::fs::canonicalize(dir)) {
-        (Ok(root), Ok(dir)) => dir.starts_with(root),
-        // 解析不出来（刚被删掉、权限不够）：不给它删的机会。
-        _ => false,
+    // 解析之后确实在根里面，但不是目录（一个普通文件占着这个名字）。
+    if !meta.is_dir() {
+        return refuse(dir, "cache_clear_refused_not_directory");
     }
+    clear_in(dir)
 }
 
 /// 拒绝清这个目录：记一条 Warn，报告里标成「跳过」。
@@ -919,6 +909,20 @@ fn refuse(dir: &Path, event: &str) -> ClearReport {
         LogTopic::App,
         event,
         &[("target", dir.display().to_string().as_str())],
+    );
+    refused_report()
+}
+
+/// 同上，额外带上失败原因（读不出来、解析不出来）。
+fn refuse_with_error(dir: &Path, event: &str, error: &std::io::Error) -> ClearReport {
+    log_event(
+        LogLevel::Warn,
+        LogTopic::App,
+        event,
+        &[
+            ("target", dir.display().to_string().as_str()),
+            ("error", error.to_string().as_str()),
+        ],
     );
     refused_report()
 }

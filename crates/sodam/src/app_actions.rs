@@ -1475,7 +1475,14 @@ impl Root {
                 // 原图没有渲染期自动入队口子，这里只补排当前曲目。
                 root.restore_current_original_cover(cx);
                 // 读不全时没看到的文件清不掉，别报成「清干净了」；按 UI-SPEC 走警告。
-                if report.incomplete {
+                // 有目录被拒（路径不对、不是真目录）同样要说：那种情况一个字节都没动。
+                if report.refused > 0 {
+                    let message = root.localized(
+                        "已清理缓存：{} 个文件；缓存目录不是普通文件夹，这部分跳过了",
+                        &[report.removed.to_string()],
+                    );
+                    root.notify_warning_once("cache-clear", message);
+                } else if report.incomplete {
                     let message = root.localized(
                         "已清理缓存：{} 个文件；有缓存文件暂时读不到，可能没清干净",
                         &[report.removed.to_string()],

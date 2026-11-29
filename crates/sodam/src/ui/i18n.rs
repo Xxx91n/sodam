@@ -630,6 +630,9 @@ impl Language {
             "已清理缓存：{} 个文件；有缓存文件暂时读不到，可能没清干净" => {
                 "Cleared {} cache files; some files couldn't be read, so a few may remain"
             }
+            "已清理缓存：{} 个文件；缓存目录不是普通文件夹，这部分跳过了" => {
+                "Cleared {} cache files; some cache folders aren't regular directories, so they were skipped"
+            }
             "音频缓存上限：{}（合计还含封面，封面另有 {} 上限）" => {
                 "Audio cache limit: {} (the total also includes covers, which have their own {} limit)"
             }

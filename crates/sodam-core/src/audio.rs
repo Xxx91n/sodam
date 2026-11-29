@@ -887,8 +887,8 @@ pub fn cache_stats() -> crate::cache::CacheUsageSummary {
 /// 贡献者图是缓存根下的单个文件，不在音频/封面的统计和清理范围里；这里
 /// 单独删，删掉了才计数，删不掉不改「没读全」的提示。
 ///
-/// 两个目录都过 [`crate::cache::clear_subdir`]（#358）：只有 `<缓存根>/audio` 与
-/// `<缓存根>/covers` 会被递归删除。
+/// 两个目录都过 [`crate::cache::clear_subdir`]：只有 `<缓存根>/audio` 与
+/// `<缓存根>/covers` 会被递归删除，被拒的那几个记在 `refused` 里。
 pub fn clear_cache() -> crate::cache::ClearReport {
     let audio = crate::cache::clear_subdir(&cache_dir());
     let covers = crate::cache::clear_subdir(&cover_cache_dir());
@@ -896,6 +896,7 @@ pub fn clear_cache() -> crate::cache::ClearReport {
     crate::cache::ClearReport {
         removed: audio.removed + covers.removed + contributors,
         incomplete: audio.incomplete || covers.incomplete,
+        refused: audio.refused + covers.refused,
     }
 }
 
@@ -924,6 +925,7 @@ mod tests {
         let report = clear_cache();
         assert_eq!(report.removed, 3);
         assert!(!report.incomplete);
+        assert_eq!(report.refused, 0, "两个目录都在，不该有被拒的");
         assert!(!image.exists());
 
         // 图已经不在：这一轮不再计数，也算删干净。
@@ -951,6 +953,7 @@ mod tests {
         let report = clear_cache();
         assert_eq!(report.removed, 2);
         assert!(!report.incomplete);
+        assert_eq!(report.refused, 0);
     }
 
     /// 跑满一个轮询周期，返回每个 tick 的 `poll` 结果。

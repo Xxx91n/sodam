@@ -128,7 +128,7 @@ pub struct Settings {
     /// 配到别的服务上。显式选择服务时清空。
     #[serde(default)]
     pub signer_env_url: String,
-    /// 这枚 Cookie 是 `SODA_COOKIE` 补进来的（#358）：落盘前会被清掉，不写进配置文件。
+    /// 这枚 Cookie 是 `SODA_COOKIE` 补进来的：落盘前会被清掉，不写进配置文件。
     ///
     /// 仅运行期标记，不落盘（`serde(skip)`）。扫码登录写入真 Cookie 时由
     /// [`Self::apply_login_cookie_to`] 清掉，那枚该存。
@@ -807,7 +807,7 @@ impl StartupWriteBack {
         }
         if self.save_main {
             // 取快照，不写内存那份：首启这里登记的正是合并过环境变量的设置，
-            // 直接写会把 `SODA_COOKIE` 的 Cookie 落进配置文件（#358）。
+            // 直接写会把 `SODA_COOKIE` 的 Cookie 落进配置文件。
             if let Err(err) = self
                 .settings
                 .persisted_snapshot()
@@ -1182,7 +1182,7 @@ impl Settings {
 
     /// 落盘用的副本：环境变量来的凭据在这里剥掉，六条写盘入口都从这里取内容。
     ///
-    /// - `SODA_COOKIE` 补进来的 Cookie 置空（#358）；
+    /// - `SODA_COOKIE` 补进来的 Cookie 置空；
     /// - 签名镜像同步回激活条目，env 覆盖因此回到文件里保存的那份 token（#348）。
     fn persisted_snapshot(&self) -> Settings {
         let mut snapshot = self.clone();
@@ -1264,7 +1264,7 @@ impl Settings {
                 return Ok(false);
             }
             // 用盘上最新配置写回，只摘 Cookie：保存期间改过的主题、音量等不会被旧快照盖掉。
-            // 同样取快照：主文件写入只有这一个口径（#358）。
+            // 同样取快照：主文件写入只有这一个口径。
             current.cookie.clear();
             current.persisted_snapshot().save_to_locked(path)?;
             // 备份写入在 `save_to_locked` 里是尽力而为：没刷成的话，这里把带 Cookie 的旧备份清掉。
@@ -1276,7 +1276,7 @@ impl Settings {
         }
         let mut fallback = self.clone();
         fallback.cookie.clear();
-        // 兜底也是主文件写入，同样取快照（#358）。
+        // 兜底也是主文件写入，同样取快照。
         fallback.persisted_snapshot().save_to_locked(path)?;
         Self::drop_stale_backup_cookie(path);
         Ok(true)
@@ -1349,7 +1349,7 @@ impl Settings {
 
     /// 真正写主文件的那个函数：**不做任何归一化**，进来什么写什么。
     ///
-    /// 收成私有（#358）只是把范围关在 `config` 模块里：别的模块想写配置，只能走
+    /// 收成私有只是把范围关在 `config` 模块里：别的模块想写配置，只能走
     /// [`Self::save_to`]、[`Self::save_queued_to`]、[`Self::save_signed_out_to`]、
     /// [`Self::apply_login_cookie_to`]、启动回存和 [`write_settings_backup`]，
     /// 这几条都先取 [`Self::persisted_snapshot`]。同模块内新写的函数仍然可以直接调它，
@@ -1934,7 +1934,7 @@ impl Settings {
             && Self::fill_slot_from_env(&mut self.cookie, ENV_COOKIE_KEY)
         {
             // 这枚 Cookie 是环境变量补的：只在内存里当身份用，落盘前归一化会清掉
-            // （#358）。真登录写回时由 `apply_login_cookie_to` 摘掉标记。
+            // 真登录写回时由 `apply_login_cookie_to` 摘掉标记。
             self.cookie_from_env = true;
         }
         // 签名服务的环境变量补全单独走 [`Self::apply_signer_env`]：凭据只能
@@ -2062,7 +2062,7 @@ impl Settings {
         let mut next = self.clone();
         next.cookie = cookie.trim().to_string();
         // 这枚是真登录来的，不是环境变量补的：摘掉标记，否则落盘前归一化会把它
-        // 当成 env 凭据清掉，用户下次开程序又得重新登录（#358）。
+        // 当成 env 凭据清掉，用户下次开程序又得重新登录。
         next.cookie_from_env = false;
         next.save_to(path).context("保存登录 Cookie 失败")?;
         *self = next;
@@ -4122,7 +4122,7 @@ mod tests {
         assert!((reloaded.volume - 0.25).abs() < f32::EPSILON);
     }
 
-    /// 环境变量来的 Cookie 与签名密码（#358 的用例常量）。
+    /// 环境变量来的 Cookie 与签名密码（用例常量）。
     const ENV_COOKIE_VALUE: &str = "sessionid_ss=from-env-file";
     const ENV_SIGNER_TOKEN_VALUE: &str = "token-from-env-file";
     /// 扫码登录真拿到的 Cookie：这个该存。
@@ -4167,7 +4167,7 @@ mod tests {
         settings
     }
 
-    /// 存配置文件的六个入口（#358 要求逐个过一遍）。
+    /// 存配置文件的六个入口：每个写一次临时文件，读回来断言三件事。
     ///
     /// 数的是「内容进配置文件」的路，不是函数个数：排队写、登出、首启回存、
     /// 备份、登录写回各算一条，`save_to` 自己一条。
@@ -4309,7 +4309,7 @@ mod tests {
         }
     }
 
-    /// 首启现场（#358）：`SODA_COOKIE=... sodam` 启动、配置文件还不存在，第一次运行
+    /// 首启现场：`SODA_COOKIE=... sodam` 启动、配置文件还不存在，第一次运行
     /// 就要回存——回存的内容不能带上这枚 Cookie。
     #[test]
     fn first_run_write_back_keeps_env_cookie_out_of_the_file() {

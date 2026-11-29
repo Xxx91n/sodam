@@ -858,42 +858,62 @@ pub struct ClearReport {
     pub removed: usize,
     /// 这一轮有没有地方没读到（目录、条目或元数据）：读不全时，没看到的那几个文件清不掉。
     pub incomplete: bool,
+    /// 被拒绝、一个字节都没动的目标数（路径不对、不是真目录、元数据读不出）。
+    /// 界面要说出来，不能当成「清干净了」。
+    pub refused: usize,
 }
 
 /// 清空缓存根下的一个直接子目录（公开入口，给 [`crate::audio::clear_cache`] 用）。
 ///
-/// 两道关（#358）：目标必须是「缓存根 + 一个普通目录名」（按组件判，`..`、`.`、
-/// 再往下一层都不算），而且它本身得是个真目录——`<缓存根>/audio` 若是指向别处的
-/// 符号链接，跟进去的递归删除就成了删别人的树。
+/// 只认缓存根的直接子目录：按组件判，`..`、`.`、再往下一层都拒绝。目标本身还得是
+/// 真目录——`<缓存根>/audio` 若是指向别处的符号链接，跟进去的递归删除就成了删别人的树。
 ///
-/// 挡不住的是缓存根自己配错：`SODAM_CACHE_DIR` 指到家目录时，清的仍是 `<家目录>/audio`。
-/// 根来自环境变量，这一层只能靠用户配得对。
+/// 根来自 `SODAM_CACHE_DIR`，配错时清的仍是那个根下的 `audio` / `covers`。
 ///
 /// 递归删除在私有的 `clear_in` 里；根下的 `contributors.svg` 走
 /// [`crate::contributors::remove_contributors_svg`]，不经这个入口。
 pub fn clear_subdir(dir: &Path) -> ClearReport {
     let root = root_dir();
-    if !is_one_level_below(&root, dir) || !is_real_dir(dir) {
-        log_event(
-            LogLevel::Warn,
-            LogTopic::App,
-            "cache_clear_refused_outside_root",
-            &[("target", dir.display().to_string().as_str())],
-        );
-        return ClearReport::default();
+    if !is_one_level_below(&root, dir) {
+        return refuse(dir, "cache_clear_refused_outside_root");
     }
-    clear_in(dir)
+    match std::fs::symlink_metadata(dir) {
+        // 目录还不存在（首次启动、没下过歌）：没有东西可删，不算拒绝。
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => ClearReport::default(),
+        // 读不出元数据：拒绝，但别记成「超出缓存根」——路径就在根下面，方向不一样。
+        Err(error) => {
+            log_event(
+                LogLevel::Warn,
+                LogTopic::App,
+                "cache_clear_metadata_failed",
+                &[
+                    ("target", dir.display().to_string().as_str()),
+                    ("error", error.to_string().as_str()),
+                ],
+            );
+            refused_report()
+        }
+        // `symlink_metadata` 不跟随软链，所以软链到这里 `is_dir()` 是 false。
+        Ok(meta) if !meta.is_dir() => refuse(dir, "cache_clear_refused_not_directory"),
+        Ok(_) => clear_in(dir),
+    }
 }
 
-/// 目标是不是一个真目录（不跟随符号链接）。
-///
-/// 还不存在算「是」：首次启动、没下过歌的时候没有东西可删，交给 `clear_in` 走空目录，
-/// 不该为此记一条拒绝日志。读不出元数据、是符号链接、是普通文件，都算「不是」。
-fn is_real_dir(dir: &Path) -> bool {
-    match std::fs::symlink_metadata(dir) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
-        Ok(meta) => meta.is_dir() && !meta.file_type().is_symlink(),
-        Err(_) => false,
+/// 拒绝清这个目录：记一条 Warn，报告里标成「跳过」。
+fn refuse(dir: &Path, event: &str) -> ClearReport {
+    log_event(
+        LogLevel::Warn,
+        LogTopic::App,
+        event,
+        &[("target", dir.display().to_string().as_str())],
+    );
+    refused_report()
+}
+
+fn refused_report() -> ClearReport {
+    ClearReport {
+        refused: 1,
+        ..ClearReport::default()
     }
 }
 
@@ -940,6 +960,7 @@ where
     ClearReport {
         removed,
         incomplete: scan.incomplete,
+        refused: 0,
     }
 }
 
@@ -2432,7 +2453,7 @@ mod tests {
         path
     }
 
-    /// 清空只认缓存根的直接子目录：别处的目录、缓存根本身都不许删（#358）。
+    /// 清空只认缓存根的直接子目录：别处的目录、缓存根本身都不许删。
     #[test]
     fn clearing_cache_refuses_a_target_outside_the_cache_root() {
         let _lock = crate::env_test_lock();
@@ -2443,30 +2464,33 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let _guard = crate::EnvGuard::set(CACHE_DIR_ENV_KEY, root.as_os_str());
 
-        // 缓存根自己的子目录：照清。
+        // 缓存根自己的子目录：照清，不算拒绝。
         let inside = file(&root, "audio/song.m4a", 0);
-        assert_eq!(clear_subdir(&root.join("audio")).removed, 1);
+        let cleared = clear_subdir(&root.join("audio"));
+        assert_eq!(cleared.removed, 1);
+        assert_eq!(cleared.refused, 0);
         assert!(!inside.exists());
 
-        // 缓存根之外（另一处目录）：一个文件都不删。
+        // 缓存根之外（另一处目录）：一个文件都不删，报告里记成「被拒」。
         let outside = tempfile::tempdir().unwrap();
         let keep = file(outside.path(), "song.m4a", 0);
+        assert_eq!(clear_subdir(outside.path()).refused, 1);
         assert_eq!(clear_subdir(outside.path()).removed, 0);
         assert!(keep.exists(), "缓存根之外的文件不许被当成缓存删掉");
 
         // 缓存根本身也不行：清空只往下走一层，不整根铲。
         let top = file(&root, "song.m4a", 0);
-        assert_eq!(clear_subdir(&root).removed, 0);
+        assert_eq!(clear_subdir(&root).refused, 1);
         assert!(top.exists(), "清空缓存不许把缓存根自己清掉");
 
         // `<缓存根>/..` 也不行：`Path::parent()` 只剥最后一段、不解释 `..`，
         // 按它校验等于放行「清缓存根的上一层」。这里真跑一遍确认被挡住。
         let sibling = file(outer.path(), "keep.m4a", 0);
-        assert_eq!(clear_subdir(&root.join("..")).removed, 0);
+        assert_eq!(clear_subdir(&root.join("..")).refused, 1);
         assert!(sibling.exists(), "缓存根的上一层不许被清掉");
     }
 
-    /// 目标本身是符号链接时也不清：`read_dir` 会跟进去，删的是它指向的地方（#358）。
+    /// 目标本身是符号链接时也不清：`read_dir` 会跟进去，删的是它指向的地方。
     #[cfg(unix)]
     #[test]
     fn clearing_cache_refuses_a_symlinked_target() {
@@ -2478,7 +2502,9 @@ mod tests {
         let keep = file(outside.path(), "keep.m4a", 0);
         std::os::unix::fs::symlink(outside.path(), root.path().join("audio")).unwrap();
 
-        assert_eq!(clear_subdir(&root.path().join("audio")).removed, 0);
+        let refused = clear_subdir(&root.path().join("audio"));
+        assert_eq!(refused.removed, 0);
+        assert_eq!(refused.refused, 1, "被拒要说出来，不能当成「清干净了」");
         assert!(keep.exists(), "不许顺着符号链接删到别的树");
     }
 

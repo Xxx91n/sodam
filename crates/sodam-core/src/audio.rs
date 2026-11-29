@@ -886,9 +886,12 @@ pub fn cache_stats() -> crate::cache::CacheUsageSummary {
 ///
 /// 贡献者图是缓存根下的单个文件，不在音频/封面的统计和清理范围里；这里
 /// 单独删，删掉了才计数，删不掉不改「没读全」的提示。
+///
+/// 两个目录都走 [`crate::cache::clear_subdir`]（安全审计 #358）：它会核对目标
+/// 确实是缓存根的直接子目录，路径拼错或环境变量把根指到别处时一个文件都不删。
 pub fn clear_cache() -> crate::cache::ClearReport {
-    let audio = crate::cache::clear_in(&cache_dir());
-    let covers = crate::cache::clear_in(&cover_cache_dir());
+    let audio = crate::cache::clear_subdir(&cache_dir());
+    let covers = crate::cache::clear_subdir(&cover_cache_dir());
     let contributors = usize::from(crate::contributors::remove_contributors_svg());
     crate::cache::ClearReport {
         removed: audio.removed + covers.removed + contributors,

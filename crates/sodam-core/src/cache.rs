@@ -860,6 +860,32 @@ pub struct ClearReport {
     pub incomplete: bool,
 }
 
+/// 清空缓存根底下的一个**直接**子目录（公开入口）。
+///
+/// 只认一格：目标的父目录必须正好是缓存根，也就是
+/// [`crate::audio::cache_dir`] / [`crate::audio::cover_cache_dir`] 这种
+/// 「缓存根 + 一个目录名」拼出来的路径。
+///
+/// 为什么要这道关（安全审计 #358）：清空是递归删除，而缓存根来自环境变量
+/// `SODAM_CACHE_DIR`。传别的路径进来——缓存根之外、甚至缓存根本身——一个文件都不删，
+/// 只记一条日志。这样「清空缓存」最多只碰 `<缓存根>/audio` 和 `<缓存根>/covers`。
+///
+/// 真正的递归删除在 `clear_in` 里，那个不对外：编译器挡住外部调用方随手传路径。
+pub fn clear_subdir(dir: &Path) -> ClearReport {
+    let root = root_dir();
+    let allowed = dir.parent() == Some(root.as_path());
+    if !allowed {
+        log_event(
+            LogLevel::Warn,
+            LogTopic::App,
+            "cache_clear_refused_outside_root",
+            &[("target", dir.display().to_string().as_str())],
+        );
+        return ClearReport::default();
+    }
+    clear_in(dir)
+}
+
 /// 递归清理缓存，保留正在使用的音频和近期临时文件。
 ///
 /// 挑法是「整家不新鲜就删」：可续传的那拨按保护键成族（数据和记录必须一起判，
@@ -868,7 +894,10 @@ pub struct ClearReport {
 ///
 /// 清空不靠扫描结果决定「删不删」（看到就照常清），但要把这一轮读没读全交回去，
 /// 好在提示里说清有没有留下没清到的文件。
-pub fn clear_in(root: &Path) -> ClearReport {
+///
+/// 不对外：清空入口只有 [`clear_subdir`]，它先核缓存根。本函数自己不看路径，
+/// 谁拿到都能删任意目录，所以留成 `pub(crate)` 的测试接缝。
+pub(crate) fn clear_in(root: &Path) -> ClearReport {
     clear_with(root, list_dir)
 }
 
@@ -2376,6 +2405,30 @@ mod tests {
             .set_modified(SystemTime::now() - Duration::from_secs(age_seconds))
             .unwrap();
         path
+    }
+
+    /// 清空只认缓存根的直接子目录：别处的目录、缓存根本身都不许删（安全审计 #358）。
+    #[test]
+    fn clearing_cache_refuses_a_target_outside_the_cache_root() {
+        let _lock = crate::env_test_lock();
+        let root = tempfile::tempdir().unwrap();
+        let _guard = crate::EnvGuard::set(CACHE_DIR_ENV_KEY, root.path().as_os_str());
+
+        // 缓存根自己的子目录：照清。
+        let inside = file(root.path(), "audio/song.m4a", 0);
+        assert_eq!(clear_subdir(&root.path().join("audio")).removed, 1);
+        assert!(!inside.exists());
+
+        // 缓存根之外：一个文件都不删。
+        let outside = tempfile::tempdir().unwrap();
+        let keep = file(outside.path(), "song.m4a", 0);
+        assert_eq!(clear_subdir(outside.path()).removed, 0);
+        assert!(keep.exists(), "缓存根之外的文件不许被当成缓存删掉");
+
+        // 缓存根本身也不行：清空只往下走一层，不整根铲。
+        let top = file(root.path(), "song.m4a", 0);
+        assert_eq!(clear_subdir(root.path()).removed, 0);
+        assert!(top.exists(), "清空缓存不许把缓存根自己清掉");
     }
 
     #[test]

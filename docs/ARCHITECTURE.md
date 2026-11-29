@@ -178,7 +178,10 @@ TrackItem + cache path
   说清这一轮有没有读全。手动清空只认缓存根的直接子目录（`cache::clear_subdir`，
   `audio::clear_cache` 传的就是 `<缓存根>/audio` 与 `<缓存根>/covers`）：目标在缓存根之外、
   或就是缓存根本身时一个文件都不删，只记一条 Warn `cache_clear_refused_outside_root`；
-  递归删除那层（`cache::clear_in`）不对外，外部调用方给不了别处的路径。
+  递归删除那层（`cache::clear_in`）不对外，外部调用方给不了别处的路径。这道闸挡的是
+  「调用方传错路径」，挡不住「缓存根本身指错」：`SODAM_CACHE_DIR` 指到家目录时，清的
+  仍是 `<家目录>/audio` 这一层。根下的贡献者图 `contributors.svg` 不走这道闸，它由
+  `contributors::remove_contributors_svg` 按缓存根拼固定文件名。
   规模基准一条命令：`cargo run --release -p sodam-core --example cache_bench`，造
   1000 / 5000 / 20000 个文件各跑一轮，输出耗时、扫描文件数、删除数、歌曲数、封面数；入口
   `cache::maintain_in` 使用指定临时目录，不碰全局缓存根、不清账本、不写维护日志/mark，也不

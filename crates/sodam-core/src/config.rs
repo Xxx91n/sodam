@@ -1271,8 +1271,9 @@ impl Settings {
                 return Ok(false);
             }
             // 用盘上最新配置写回，只摘 Cookie：保存期间改过的主题、音量等不会被旧快照盖掉。
+            // 同样过一遍归一化快照（安全审计 #358）：主文件写入只有这一个口径。
             current.cookie.clear();
-            current.save_to_locked(path)?;
+            current.persisted_snapshot().save_to_locked(path)?;
             // 备份写入在 `save_to_locked` 里是尽力而为：没刷成的话，这里把带 Cookie 的旧备份清掉。
             Self::drop_stale_backup_cookie(path);
             Ok(true)
@@ -4180,8 +4181,8 @@ mod tests {
     enum SaveEntry {
         SaveTo,
         SaveQueued,
-        /// 登出、且盘上读不出配置：只能按快照自己那份写（兜底分支）。
-        SignedOutFallback,
+        /// 登出：先在盘上放一份已登录的配置再摘 Cookie，走的是「盘上有身份」那条主路。
+        SignedOut,
         StartupWriteBack,
         SettingsBackup,
         LoginCookie,
@@ -4191,7 +4192,7 @@ mod tests {
         const ALL: [Self; 6] = [
             Self::SaveTo,
             Self::SaveQueued,
-            Self::SignedOutFallback,
+            Self::SignedOut,
             Self::StartupWriteBack,
             Self::SettingsBackup,
             Self::LoginCookie,
@@ -4201,7 +4202,7 @@ mod tests {
             match self {
                 Self::SaveTo => "save_to",
                 Self::SaveQueued => "save_queued_to",
-                Self::SignedOutFallback => "save_signed_out_to（盘上没有文件）",
+                Self::SignedOut => "save_signed_out_to",
                 Self::StartupWriteBack => "启动回存 persist",
                 Self::SettingsBackup => "write_settings_backup",
                 Self::LoginCookie => "apply_login_cookie_to",
@@ -4213,8 +4214,10 @@ mod tests {
             match self {
                 Self::SaveTo => settings.save_to(path).unwrap(),
                 Self::SaveQueued => settings.save_queued_to(path).unwrap(),
-                Self::SignedOutFallback => {
-                    settings.save_signed_out_to(path, "whatever").unwrap();
+                Self::SignedOut => {
+                    // 登出按「盘上那份」摘 Cookie，先让盘上有份已登录的配置。
+                    settings.save_to(path).unwrap();
+                    settings.save_signed_out_to(path, &settings.cookie).unwrap();
                 }
                 Self::StartupWriteBack => StartupWriteBack {
                     path: path.to_path_buf(),
@@ -4245,7 +4248,7 @@ mod tests {
         ///
         /// 登出那条就是来摘 Cookie 的，它清掉才是对的。
         fn keeps_login_cookie(self) -> bool {
-            !matches!(self, Self::SignedOutFallback)
+            !matches!(self, Self::SignedOut)
         }
     }
 

@@ -178,10 +178,12 @@ TrackItem + cache path
   说清这一轮有没有读全。手动清空只认缓存根的直接子目录（`cache::clear_subdir`，
   `audio::clear_cache` 传的就是 `<缓存根>/audio` 与 `<缓存根>/covers`）：目标在缓存根之外、
   就是缓存根本身、或名字里带 `..`／再往下一层时一个文件都不删；目标本身不是真目录
-  （比如被换成了指向别处的符号链接）也不删——那种情况下 `read_dir` 会跟过去，删的就是
-  别人的树。被拒的目录数记在 `ClearReport::refused` 里，状态行照实说「这部分没清」，
-  不会报成「已清干净」；日志分三条：路径不在根下 `cache_clear_refused_outside_root`、
-  不是真目录 `cache_clear_refused_not_directory`、元数据读不出 `cache_clear_metadata_failed`。
+  （被换成了指向别处的符号链接或 Windows junction）也不删——那种情况下 `read_dir` 会
+  跟过去，删的就是别人的树。判定分两步：先看 lstat 是不是真目录，再把两边都
+  `canonicalize` 到底核一遍前缀。被拒的目录数记在 `ClearReport::refused` 里，状态行
+  照实说「有个别缓存目录清不掉」，不报成「已清干净」；日志分三条：路径不在根下
+  `cache_clear_refused_outside_root`、不是真目录 `cache_clear_refused_not_directory`、
+  元数据读不出 `cache_clear_metadata_failed`。
   递归删除那层（`cache::clear_in`）不对外。这道闸挡的是「调用方传错路径」和「目标不是
   真目录」，挡不住「缓存根本身指错」：`SODAM_CACHE_DIR` 指到家目录时，清的仍是
   `<家目录>/audio` 这一层。根下的贡献者图 `contributors.svg` 不走这道闸，它由

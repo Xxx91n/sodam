@@ -1183,7 +1183,7 @@ impl Settings {
     /// 落盘用的副本：环境变量来的凭据在这里剥掉，六条写盘入口都从这里取内容。
     ///
     /// - `SODA_COOKIE` 补进来的 Cookie 置空；
-    /// - 签名镜像同步回激活条目，env 覆盖因此回到文件里保存的那份 token（#348）。
+    /// - 签名镜像同步回激活条目，env 覆盖因此回到文件里保存的那份 token。
     fn persisted_snapshot(&self) -> Settings {
         let mut snapshot = self.clone();
         if snapshot.cookie_from_env {

@@ -868,7 +868,8 @@ pub struct ClearReport {
 /// 只认缓存根的直接子目录：按组件判，`..`、`.`、再往下一层都拒绝。目标本身还得是
 /// 真目录——`<缓存根>/audio` 若是指向别处的符号链接，跟进去的递归删除就成了删别人的树。
 ///
-/// 根来自 `SODAM_CACHE_DIR`，配错时清的仍是那个根下的 `audio` / `covers`。
+/// 目录不存在按「没东西可删」处理，不算拒绝；被拒的目标记进 [`ClearReport::refused`]，
+/// 界面据此告诉用户「这部分没清」。
 ///
 /// 递归删除在私有的 `clear_in` 里；根下的 `contributors.svg` 走
 /// [`crate::contributors::remove_contributors_svg`]，不经这个入口。
@@ -893,9 +894,21 @@ pub fn clear_subdir(dir: &Path) -> ClearReport {
             );
             refused_report()
         }
-        // `symlink_metadata` 不跟随软链，所以软链到这里 `is_dir()` 是 false。
+        // 先解析到底：软链、Windows 的目录 junction 都会在这里露出来——落在缓存根
+        // 之外的，`read_dir` 跟过去删的就是别人的树。
+        Ok(_) if !resolves_inside(&root, dir) => refuse(dir, "cache_clear_refused_outside_root"),
+        // 解析之后确实在根里面，但不是目录（一个普通文件占着这个名字）。
         Ok(meta) if !meta.is_dir() => refuse(dir, "cache_clear_refused_not_directory"),
         Ok(_) => clear_in(dir),
+    }
+}
+
+/// 目标解析到底（跟随符号链接与 junction）之后还在缓存根里面。
+fn resolves_inside(root: &Path, dir: &Path) -> bool {
+    match (std::fs::canonicalize(root), std::fs::canonicalize(dir)) {
+        (Ok(root), Ok(dir)) => dir.starts_with(root),
+        // 解析不出来（刚被删掉、权限不够）：不给它删的机会。
+        _ => false,
     }
 }
 

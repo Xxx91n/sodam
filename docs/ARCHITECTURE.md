@@ -181,9 +181,10 @@ TrackItem + cache path
   （被换成了指向别处的符号链接或 Windows junction）也不删——那种情况下 `read_dir` 会
   跟过去，删的就是别人的树。判定分两步：先把两边 `canonicalize` 到底核一遍前缀，
   解析不出来也算拒绝，再确认那确实是个目录。被拒的目录数记在 `ClearReport::refused` 里，状态行
-  照实说「有个别缓存目录清不掉」，不报成「已清干净」；日志分四条：路径不在根下
-  `cache_clear_refused_outside_root`、解析不到根里 `cache_clear_resolution_failed`、
-  不是真目录 `cache_clear_refused_not_directory`、元数据读不出 `cache_clear_metadata_failed`。
+  照实说「有个别缓存目录清不掉」，不报成「已清干净」；日志分四条：路径不在根下、或
+  解析后落在根外 `cache_clear_refused_outside_root`，解析本身失败
+  `cache_clear_resolution_failed`，不是真目录 `cache_clear_refused_not_directory`，
+  元数据读不出 `cache_clear_metadata_failed`。
   递归删除那层（`cache::clear_in`）不对外。这道闸挡的是「调用方传错路径」和「目标不是
   真目录」，挡不住「缓存根本身指错」：`SODAM_CACHE_DIR` 指到家目录时，清的仍是
   `<家目录>/audio` 这一层。根下的贡献者图 `contributors.svg` 不走这道闸，它由

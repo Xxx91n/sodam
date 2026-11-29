@@ -1475,7 +1475,7 @@ impl Root {
                 // 原图没有渲染期自动入队口子，这里只补排当前曲目。
                 root.restore_current_original_cover(cx);
                 // 读不全时没看到的文件清不掉，别报成「清干净了」；按 UI-SPEC 走警告。
-                // 有目录被拒时那个目录没动，另一棵树照常清，所以 `removed` 可能不是 0；
+                // 有目录被拒时被拒的那个没动，剩下的照常清，所以 `removed` 可能不是 0；
                 // 提示按被拒优先，读不全的信息落在「可能没清干净」里。
                 if report.refused > 0 {
                     let message = root.localized(

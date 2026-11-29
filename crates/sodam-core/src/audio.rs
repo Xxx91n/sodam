@@ -888,7 +888,7 @@ pub fn cache_stats() -> crate::cache::CacheUsageSummary {
 /// 单独删，删掉了才计数，删不掉不改「没读全」的提示。
 ///
 /// 两个目录都走 [`crate::cache::clear_subdir`]（安全审计 #358）：那里只认缓存根
-/// 下一层的目录，所以清空能碰到的就是这两个，别处传进来的路径一个文件都不删。
+/// 下一层的目录。本函数只传这两个，别处传进来的路径到不了递归删除。
 pub fn clear_cache() -> crate::cache::ClearReport {
     let audio = crate::cache::clear_subdir(&cache_dir());
     let covers = crate::cache::clear_subdir(&cover_cache_dir());

@@ -129,7 +129,7 @@ pub struct Settings {
     #[serde(default)]
     pub signer_env_url: String,
     /// 这枚 Cookie 是 `SODA_COOKIE` 补进来的（安全审计 #358）：只在内存里当身份用，
-    /// 落盘前归一化据此把它清掉（见 [`Self::persisted_snapshot`]）。
+    /// 落盘前归一化据此把它清掉（见 `Settings::persisted_snapshot`）。
     ///
     /// 仅运行期标记，不落盘（`serde(skip)`）：磁盘上永远没有环境变量来的 Cookie，
     /// 下次启动重新补一遍就是了。扫码登录成功写入新 Cookie 时由

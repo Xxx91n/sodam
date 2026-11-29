@@ -1359,7 +1359,8 @@ impl Settings {
     /// 故意收成私有（安全审计 #358）：想让内容进配置文件，只能走 [`Self::save_to`]、
     /// [`Self::save_queued_to`]、[`Self::save_signed_out_to`]、[`Self::apply_login_cookie_to`]、
     /// 启动回存和 [`write_settings_backup`]——它们都先取 [`Self::persisted_snapshot`]。
-    /// 以后新加一个存文件的地方也绕不过这一步。
+    /// 以后新加的主文件写入绕不过这一步；新加别的写盘路径（比如再添一份旁路文件）
+    /// 仍然要自己记得取快照。
     fn save_to_locked(&self, path: &Path) -> anyhow::Result<()> {
         let parent = path
             .parent()
@@ -4181,7 +4182,10 @@ mod tests {
     enum SaveEntry {
         SaveTo,
         SaveQueued,
-        /// 登出：先在盘上放一份已登录的配置再摘 Cookie，走的是「盘上有身份」那条主路。
+        /// 登出：先往盘上放一份再摘 Cookie。
+        ///
+        /// 已登录那份走「盘上有身份」的主路（真去清 Cookie、重写主文件）；
+        /// 凭据来自环境变量那份的盘上本来就没 Cookie，走早退分支，只刷备份。
         SignedOut,
         StartupWriteBack,
         SettingsBackup,
@@ -4215,7 +4219,7 @@ mod tests {
                 Self::SaveTo => settings.save_to(path).unwrap(),
                 Self::SaveQueued => settings.save_queued_to(path).unwrap(),
                 Self::SignedOut => {
-                    // 登出按「盘上那份」摘 Cookie，先让盘上有份已登录的配置。
+                    // 登出按「盘上那份」摘 Cookie，先让盘上有份配置。
                     settings.save_to(path).unwrap();
                     settings.save_signed_out_to(path, &settings.cookie).unwrap();
                 }
